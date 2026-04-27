@@ -1,7 +1,11 @@
 import streamlit as st
 import numpy as np
 import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
 import torch
+import json
+import math
+import requests
 
 from utils import (
     TARGET_EMOTIONS,
@@ -360,6 +364,51 @@ def build_state(current_v, current_a, target_v, target_a):
     ]
 
 
+@st.cache_data(show_spinner=False)
+def get_preview_url(track_name: str, artist_name: str) -> str | None:
+    """
+    Get a 30-second preview MP3 URL.
+    Primary:  Apple iTunes Search API  (no key, huge catalog)
+    Fallback: Deezer Search API        (no key)
+    Returns URL string or None.
+    """
+    # ── 1. iTunes (most reliable) ──────────────────────────────
+    try:
+        query = f"{track_name} {artist_name}"
+        url   = (
+            "https://itunes.apple.com/search"
+            f"?term={requests.utils.quote(query)}"
+            "&media=music&entity=song&limit=5"
+        )
+        resp = requests.get(url, timeout=6)
+        if resp.status_code == 200:
+            results = resp.json().get("results", [])
+            for r in results:
+                preview = r.get("previewUrl", "")
+                if preview:
+                    return preview          # direct .m4a / .mp3 URL
+    except Exception:
+        pass
+
+    # ── 2. Deezer fallback ─────────────────────────────────────
+    try:
+        query = f"{track_name} {artist_name}"
+        url   = (
+            "https://api.deezer.com/search"
+            f"?q={requests.utils.quote(query)}&limit=5"
+        )
+        resp = requests.get(url, timeout=6)
+        if resp.status_code == 200:
+            for item in resp.json().get("data", []):
+                preview = item.get("preview", "")
+                if preview:
+                    return preview
+    except Exception:
+        pass
+
+    return None
+
+
 def compute_q_value(state, song_row):
     """Compute min(Q1, Q2) for a song relative to the current state."""
     try:
@@ -546,7 +595,13 @@ with st.sidebar:
 
     page = st.radio(
         "Navigation",
-        ["🔐  Login", "🎭  Capture Emotion", "🎵  Recommendations", "📊  Dashboard"],
+        [
+            "🔐  Login",
+            "🎭  Capture Emotion",
+            "🎵  Recommendations",
+            "📊  Dashboard",
+            "🧪  RL Evaluation",
+        ],
         label_visibility="collapsed",
     )
 
@@ -964,20 +1019,79 @@ elif page_key == "Recommendations":
             </div>
             """, unsafe_allow_html=True)
 
-            status = st.radio(
-                "Listening status",
-                ["Played fully", "Played partially", "Skipped early"],
-                key=f"status_{idx}_{st.session_state.round_num}",
-                horizontal=True,
-                label_visibility="collapsed",
+            # ── Audio preview (Deezer 30-sec MP3) ─────────────
+            preview_url = get_preview_url(row['track_name'], row['artist_name'])
+            if preview_url:
+                st.audio(preview_url, format="audio/mp3")
+            else:
+                st.markdown(
+                    "<div style='color:#555577;font-size:0.75rem;padding:4px 0;'"
+                    ">🔇 Preview not available for this track</div>",
+                    unsafe_allow_html=True,
+                )
+
+            # ── Listening status buttons ───────────────────────
+            # Status stored in session_state so it survives reruns
+            status_key = f"status_val_{idx}_{st.session_state.round_num}"
+            if status_key not in st.session_state:
+                # Default: not played yet
+                st.session_state[status_key] = "Played fully"
+
+            current_status = st.session_state[status_key]
+            status_colors  = {
+                "Played fully":    "#27ae60",
+                "Played partially": "#f39c12",
+                "Skipped early":   "#e74c3c",
+            }
+            status_icons = {
+                "Played fully":    "✅",
+                "Played partially": "⏸",
+                "Skipped early":   "⏭",
+            }
+            sc = status_colors[current_status]
+            si = status_icons[current_status]
+            st.markdown(
+                f"<div style='font-size:0.75rem;color:{sc};margin-bottom:4px;'>"
+                f"Status: {si} <b>{current_status}</b></div>",
+                unsafe_allow_html=True,
             )
+
+            pb1, pb2, pb3 = st.columns(3)
+            with pb1:
+                if st.button(
+                    "✅ Played Fully",
+                    key=f"btn_full_{idx}_{st.session_state.round_num}",
+                    use_container_width=True,
+                ):
+                    st.session_state[status_key] = "Played fully"
+                    st.rerun()
+            with pb2:
+                if st.button(
+                    "⏸ Partial",
+                    key=f"btn_partial_{idx}_{st.session_state.round_num}",
+                    use_container_width=True,
+                ):
+                    st.session_state[status_key] = "Played partially"
+                    st.rerun()
+            with pb3:
+                if st.button(
+                    "⏭ Skip",
+                    key=f"btn_skip_{idx}_{st.session_state.round_num}",
+                    use_container_width=True,
+                ):
+                    st.session_state[status_key] = "Skipped early"
+                    st.rerun()
+
+            # ── Rating slider ─────────────────────────────────
             rating = st.slider(
-                "Rating",
+                f"⭐ Rate this song (1–5)",
                 min_value=1, max_value=5, value=3,
                 key=f"rating_{idx}_{st.session_state.round_num}",
-                label_visibility="collapsed",
             )
-            st.markdown("<div style='margin-bottom:2px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='margin-bottom:8px;'></div>", unsafe_allow_html=True)
+
+            # Collect final status + rating
+            status = st.session_state[status_key]
             user_inputs.append((idx, status, rating))
 
         st.markdown("<hr class='section-div'>", unsafe_allow_html=True)
@@ -1164,3 +1278,335 @@ elif page_key == "Dashboard":
 
     st.markdown("<div style='color:#e8e8ff;font-weight:600;margin:18px 0 6px;'>Recommendation History</div>", unsafe_allow_html=True)
     st.dataframe(hist, use_container_width=True)
+
+
+# ══════════════════════════════════════════════════════════════
+# 5. RL EVALUATION PAGE — 8 METRICS
+# ══════════════════════════════════════════════════════════════
+elif page_key == "RL Evaluation":
+    st.markdown('<div class="page-title">🧪 RL Agent Evaluation</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="page-subtitle">Comprehensive evaluation of the Soft Actor-Critic agent '
+        'across all recorded interactions</div>',
+        unsafe_allow_html=True,
+    )
+
+    hist = load_recommendations()
+
+    if hist.empty:
+        st.warning("No data yet. Complete at least one recommendation round first.")
+        st.stop()
+
+    # ── Pre-compute all RL signals from the database ──────────
+    rewards      = hist["reward"].values
+    distances    = hist["new_distance"].values
+    old_dists    = hist["old_distance"].values
+    improvements = hist["emotion_improvement"].values
+    n            = len(hist)
+    episodes     = np.arange(1, n + 1)
+
+    # Cumulative reward
+    cumulative_reward = np.cumsum(rewards)
+
+    # Moving average reward (window = min(5, n))
+    win = min(5, n)
+    moving_avg = np.convolve(rewards, np.ones(win) / win, mode="valid")
+    ma_x = np.arange(win, n + 1)
+
+    # Success per step (distance < threshold)
+    success_flags  = (distances <= DISTANCE_THRESHOLD).astype(int)
+    cumul_success  = np.cumsum(success_flags)
+    success_rate_t = cumul_success / episodes
+
+    # Emotion distance reduction rate per step
+    dist_reduction = old_dists - distances
+
+    # Q-values from stored state/action pairs
+    q_values_stored = []
+    entropies_stored = []
+    for _, row in hist.iterrows():
+        try:
+            state_list  = json.loads(row["state_json"])
+            action_list = json.loads(row["action_json"])
+            state_t  = torch.tensor(
+                np.array(state_list, dtype=np.float32)
+            ).unsqueeze(0).to(st.session_state.agent.device)
+            action_t = torch.tensor(
+                np.array(action_list, dtype=np.float32)
+            ).unsqueeze(0).to(st.session_state.agent.device)
+            with torch.no_grad():
+                q1  = st.session_state.agent.q1(state_t, action_t).item()
+                q2  = st.session_state.agent.q2(state_t, action_t).item()
+                # Entropy: 0.5 * sum( log(2πe σ²) )
+                mean_a, log_std_a = st.session_state.agent.actor.forward(state_t)
+                std_a = log_std_a.exp()
+                H = 0.5 * (1.0 + math.log(2 * math.pi)) * std_a.shape[-1] \
+                    + 0.5 * log_std_a.sum(dim=1).item()
+            q_values_stored.append(float(min(q1, q2)))
+            entropies_stored.append(float(H))
+        except Exception:
+            q_values_stored.append(0.0)
+            entropies_stored.append(0.0)
+
+    q_values_stored  = np.array(q_values_stored)
+    entropies_stored = np.array(entropies_stored)
+
+    # Separate SAC vs cold-start rewards (cold = first 3 recs per session)
+    # Approximate: first 3 rows per session_id are cold-start
+    if "session_id" in hist.columns:
+        hist["_rank"] = hist.groupby("session_id").cumcount()
+        cold_mask = hist["_rank"] < 3
+    else:
+        cold_mask = np.zeros(n, dtype=bool)
+        cold_mask[:min(3, n)] = True
+    sac_rewards  = rewards[~cold_mask] if (~cold_mask).any() else np.array([0.0])
+    cold_rewards = rewards[cold_mask]  if cold_mask.any()  else np.array([0.0])
+
+    # ── Summary metric cards ──────────────────────────────────
+    st.markdown("<br>", unsafe_allow_html=True)
+    sm1, sm2, sm3, sm4 = st.columns(4)
+    for col_s, val, label in [
+        (sm1, f"{cumulative_reward[-1]:.3f}",        "Cumulative Reward"),
+        (sm2, f"{np.mean(rewards):.3f}",             "Avg Reward / Step"),
+        (sm3, f"{success_flags.mean():.1%}",         "Success Rate"),
+        (sm4, f"{np.mean(dist_reduction):.3f}",      "Avg Dist Reduction"),
+    ]:
+        with col_s:
+            st.markdown(f"""
+            <div class="metric-card">
+                <div class="metric-value">{val}</div>
+                <div class="metric-label">{label}</div>
+            </div>""", unsafe_allow_html=True)
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # ── ROW 1: Metric 1 + Metric 2 ───────────────────────────
+    r1c1, r1c2 = st.columns(2)
+
+    # METRIC 1 — Cumulative Reward over Episodes
+    with r1c1:
+        st.markdown(
+            "<div style='color:#e8e8ff;font-weight:700;margin-bottom:6px;'>" \
+            "① Cumulative Reward over Episodes</div>"
+            "<div style='color:#8888aa;font-size:0.78rem;margin-bottom:10px;'>" \
+            "Rising curve = agent successfully maximising long-term reward.</div>",
+            unsafe_allow_html=True,
+        )
+        fig, ax = _styled_dark_chart()
+        ax.plot(episodes, cumulative_reward, color="#6c63ff", linewidth=2.2, label="Cumul. Reward")
+        ax.fill_between(episodes, cumulative_reward, alpha=0.12, color="#6c63ff")
+        # Mark convergence: where slope flattens (std of last 20% < 0.1 * overall std)
+        if n >= 10:
+            last_slice = cumulative_reward[int(0.8 * n):]
+            if np.std(np.diff(last_slice)) < 0.1 * max(np.std(np.diff(cumulative_reward)), 1e-6):
+                conv_idx = int(0.8 * n)
+                ax.axvline(conv_idx, color="#27ae60", linestyle="--", linewidth=1, label="Convergence")
+                ax.legend(facecolor="#1a1a2e", labelcolor="#a0a0c8", fontsize=8)
+        ax.set_xlabel("Episode (recommendation step)", color="#8888aa", fontsize=9)
+        ax.set_ylabel("Cumulative Reward", color="#8888aa", fontsize=9)
+        plt.tight_layout()
+        st.pyplot(fig)
+
+    # METRIC 2 — Moving Average Reward (Learning Speed + Convergence)
+    with r1c2:
+        st.markdown(
+            "<div style='color:#e8e8ff;font-weight:700;margin-bottom:6px;'>" \
+            "② Average Reward per Episode (Moving Avg)</div>"
+            "<div style='color:#8888aa;font-size:0.78rem;margin-bottom:10px;'>" \
+            f"Window = {win} steps. Plateau = agent converged.</div>",
+            unsafe_allow_html=True,
+        )
+        fig2, ax2 = _styled_dark_chart()
+        ax2.bar(episodes, rewards, color="#444466", alpha=0.5, label="Raw reward", width=0.8)
+        ax2.plot(ma_x, moving_avg, color="#f39c12", linewidth=2.2, label=f"MA-{win}")
+        ax2.axhline(0, color="#555577", linewidth=0.6, linestyle="--")
+        ax2.legend(facecolor="#1a1a2e", labelcolor="#a0a0c8", fontsize=8)
+        ax2.set_xlabel("Episode", color="#8888aa", fontsize=9)
+        ax2.set_ylabel("Reward", color="#8888aa", fontsize=9)
+        plt.tight_layout()
+        st.pyplot(fig2)
+
+    # ── ROW 2: Metric 3 + Metric 4 ───────────────────────────
+    r2c1, r2c2 = st.columns(2)
+
+    # METRIC 3 — Sample Efficiency
+    with r2c1:
+        st.markdown(
+            "<div style='color:#e8e8ff;font-weight:700;margin-bottom:6px;'>" \
+            "③ Sample Efficiency</div>"
+            "<div style='color:#8888aa;font-size:0.78rem;margin-bottom:10px;'>" \
+            "Reward achieved per N interactions. Steeper = more efficient learning.</div>",
+            unsafe_allow_html=True,
+        )
+        fig3, ax3 = _styled_dark_chart()
+        # Reward per N samples: cumulative reward / n
+        efficiency = cumulative_reward / episodes
+        ax3.plot(episodes, efficiency, color="#1abc9c", linewidth=2.2)
+        ax3.fill_between(episodes, efficiency, alpha=0.12, color="#1abc9c")
+        ax3.set_xlabel("Number of Samples (interactions)", color="#8888aa", fontsize=9)
+        ax3.set_ylabel("Avg Reward per Sample", color="#8888aa", fontsize=9)
+        # Annotate max efficiency
+        peak_idx = int(np.argmax(efficiency))
+        ax3.annotate(
+            f"Peak: {efficiency[peak_idx]:.3f}",
+            xy=(episodes[peak_idx], efficiency[peak_idx]),
+            xytext=(episodes[peak_idx], efficiency[peak_idx] * 0.8),
+            arrowprops=dict(arrowstyle="->", color="#8888aa"),
+            fontsize=8, color="#8888aa",
+        )
+        plt.tight_layout()
+        st.pyplot(fig3)
+
+    # METRIC 4 — Success Rate over Time
+    with r2c2:
+        st.markdown(
+            "<div style='color:#e8e8ff;font-weight:700;margin-bottom:6px;'>" \
+            f"④ Success Rate over Episodes (threshold = {DISTANCE_THRESHOLD})</div>"
+            "<div style='color:#8888aa;font-size:0.78rem;margin-bottom:10px;'>" \
+            "% of episodes where emotion reached target zone. Rising = agent improving.</div>",
+            unsafe_allow_html=True,
+        )
+        fig4, ax4 = _styled_dark_chart()
+        ax4.plot(episodes, success_rate_t * 100, color="#27ae60", linewidth=2.2)
+        ax4.fill_between(episodes, success_rate_t * 100, alpha=0.12, color="#27ae60")
+        ax4.set_ylim(0, 105)
+        ax4.set_xlabel("Episode", color="#8888aa", fontsize=9)
+        ax4.set_ylabel("Cumulative Success Rate (%)", color="#8888aa", fontsize=9)
+        ax4.axhline(50, color="#e74c3c", linestyle="--", linewidth=0.8, label="50% baseline")
+        ax4.legend(facecolor="#1a1a2e", labelcolor="#a0a0c8", fontsize=8)
+        plt.tight_layout()
+        st.pyplot(fig4)
+
+    # ── ROW 3: Metric 5 + Metric 6 ───────────────────────────
+    r3c1, r3c2 = st.columns(2)
+
+    # METRIC 5 — Q-value Evolution
+    with r3c1:
+        st.markdown(
+            "<div style='color:#e8e8ff;font-weight:700;margin-bottom:6px;'>" \
+            "⑤ Q-value Evolution over Episodes</div>"
+            "<div style='color:#8888aa;font-size:0.78rem;margin-bottom:10px;'>" \
+            "min(Q1,Q2) for each stored (state,action). Rising = critic learning better value estimates.</div>",
+            unsafe_allow_html=True,
+        )
+        fig5, ax5 = _styled_dark_chart()
+        ax5.scatter(episodes, q_values_stored, color="#9b59b6", s=20, alpha=0.7, label="Q-value")
+        if n >= 3:
+            z = np.polyfit(episodes, q_values_stored, 1)
+            trend = np.poly1d(z)(episodes)
+            ax5.plot(episodes, trend, color="#e8e8ff", linewidth=1.2,
+                     linestyle="--", label="Trend")
+        ax5.axhline(0, color="#555577", linewidth=0.5)
+        ax5.legend(facecolor="#1a1a2e", labelcolor="#a0a0c8", fontsize=8)
+        ax5.set_xlabel("Episode", color="#8888aa", fontsize=9)
+        ax5.set_ylabel("Q-value", color="#8888aa", fontsize=9)
+        plt.tight_layout()
+        st.pyplot(fig5)
+
+    # METRIC 6 — Policy Entropy (Exploration vs Exploitation)
+    with r3c2:
+        st.markdown(
+            "<div style='color:#e8e8ff;font-weight:700;margin-bottom:6px;'>" \
+            "⑥ Policy Entropy — Exploration vs Exploitation</div>"
+            "<div style='color:#8888aa;font-size:0.78rem;margin-bottom:10px;'>" \
+            "Higher entropy = more exploration. SAC keeps entropy > 0 intentionally (α term).</div>",
+            unsafe_allow_html=True,
+        )
+        fig6, ax6 = _styled_dark_chart()
+        ax6.plot(episodes, entropies_stored, color="#e67e22", linewidth=2.0)
+        ax6.fill_between(episodes, entropies_stored, alpha=0.12, color="#e67e22")
+        if entropies_stored.mean() != 0:
+            ax6.axhline(
+                entropies_stored.mean(), color="#f39c12",
+                linestyle="--", linewidth=0.9, label=f"Mean: {entropies_stored.mean():.2f}"
+            )
+            ax6.legend(facecolor="#1a1a2e", labelcolor="#a0a0c8", fontsize=8)
+        ax6.set_xlabel("Episode", color="#8888aa", fontsize=9)
+        ax6.set_ylabel("Policy Entropy H(π)", color="#8888aa", fontsize=9)
+        plt.tight_layout()
+        st.pyplot(fig6)
+
+    # ── ROW 4: Metric 7 + Metric 8 ───────────────────────────
+    r4c1, r4c2 = st.columns(2)
+
+    # METRIC 7 — Emotion Distance Reduction Rate
+    with r4c1:
+        st.markdown(
+            "<div style='color:#e8e8ff;font-weight:700;margin-bottom:6px;'>" \
+            "⑦ Emotion Distance Reduction Rate</div>"
+            "<div style='color:#8888aa;font-size:0.78rem;margin-bottom:10px;'>" \
+            "How much the agent moves emotion toward target each episode. "
+            "Positive = moving closer.</div>",
+            unsafe_allow_html=True,
+        )
+        fig7, ax7 = _styled_dark_chart()
+        colors_bar = ["#27ae60" if v >= 0 else "#e74c3c" for v in dist_reduction]
+        ax7.bar(episodes, dist_reduction, color=colors_bar, alpha=0.85, width=0.8)
+        ax7.axhline(0, color="#e8e8ff", linewidth=0.6)
+        # Moving average
+        if n >= win:
+            ma_dr = np.convolve(dist_reduction, np.ones(win) / win, mode="valid")
+            ax7.plot(np.arange(win, n + 1), ma_dr,
+                     color="#f39c12", linewidth=1.5, label=f"MA-{win}")
+            ax7.legend(facecolor="#1a1a2e", labelcolor="#a0a0c8", fontsize=8)
+        ax7.set_xlabel("Episode", color="#8888aa", fontsize=9)
+        ax7.set_ylabel("Δ Distance (positive = improvement)", color="#8888aa", fontsize=9)
+        plt.tight_layout()
+        st.pyplot(fig7)
+
+    # METRIC 8 — SAC vs Cold-Start Reward Distribution
+    with r4c2:
+        st.markdown(
+            "<div style='color:#e8e8ff;font-weight:700;margin-bottom:6px;'>" \
+            "⑧ Reward Distribution: SAC vs Cold-Start</div>"
+            "<div style='color:#8888aa;font-size:0.78rem;margin-bottom:10px;'>" \
+            "SAC rewards should be higher than cold-start, showing the agent outperforms "
+            "the baseline heuristic.</div>",
+            unsafe_allow_html=True,
+        )
+        fig8, ax8 = _styled_dark_chart()
+        if len(cold_rewards) > 0 and len(sac_rewards) > 0:
+            ax8.hist(cold_rewards, bins=max(5, len(cold_rewards)//2),
+                     color="#2d9cdb", alpha=0.7, label=f"Cold-Start (n={len(cold_rewards)})",
+                     density=True)
+            ax8.hist(sac_rewards, bins=max(5, len(sac_rewards)//2),
+                     color="#6c63ff", alpha=0.7, label=f"SAC (n={len(sac_rewards)})",
+                     density=True)
+            ax8.axvline(cold_rewards.mean(), color="#2d9cdb",
+                        linestyle="--", linewidth=1.2,
+                        label=f"Cold mean: {cold_rewards.mean():.3f}")
+            ax8.axvline(sac_rewards.mean(), color="#9b59b6",
+                        linestyle="--", linewidth=1.2,
+                        label=f"SAC mean: {sac_rewards.mean():.3f}")
+        else:
+            ax8.text(0.5, 0.5, "Need both SAC\n& Cold-Start data",
+                     ha="center", va="center", color="#8888aa",
+                     transform=ax8.transAxes, fontsize=10)
+        ax8.legend(facecolor="#1a1a2e", labelcolor="#a0a0c8", fontsize=7)
+        ax8.set_xlabel("Reward", color="#8888aa", fontsize=9)
+        ax8.set_ylabel("Density", color="#8888aa", fontsize=9)
+        plt.tight_layout()
+        st.pyplot(fig8)
+
+    # ── Interpretation summary ────────────────────────────────
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown("""
+    <div style="background:rgba(108,99,255,0.07);border:1px solid rgba(108,99,255,0.25);
+                border-radius:14px;padding:20px 24px;">
+        <div style="font-size:0.72rem;letter-spacing:0.12em;font-weight:700;
+                    color:#6c63ff;text-transform:uppercase;margin-bottom:12px;">
+            Metric Interpretation Guide
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;
+                    font-size:0.80rem;color:#a0a0c8;">
+            <div>① <b style="color:#e8e8ff;">Cumulative Reward</b> — Should rise monotonically. Plateau = convergence.</div>
+            <div>② <b style="color:#e8e8ff;">Moving Avg Reward</b> — Smoothed trend. Stable positive = learning succeeded.</div>
+            <div>③ <b style="color:#e8e8ff;">Sample Efficiency</b> — Higher avg reward/sample = agent learns faster.</div>
+            <div>④ <b style="color:#e8e8ff;">Success Rate</b> — % reaching target emotion. Should grow over episodes.</div>
+            <div>⑤ <b style="color:#e8e8ff;">Q-value Evolution</b> — Rising Q = critic improving its value predictions.</div>
+            <div>⑥ <b style="color:#e8e8ff;">Policy Entropy</b> — SAC keeps this > 0 to balance exploration/exploitation.</div>
+            <div>⑦ <b style="color:#e8e8ff;">Dist Reduction Rate</b> — Positive bars = agent moving emotion toward target.</div>
+            <div>⑧ <b style="color:#e8e8ff;">SAC vs Cold-Start</b> — SAC distribution should shift right (higher rewards).</div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
