@@ -22,5 +22,4 @@ env/
 .vscode/
 .idea/
 
-# EmoNet pretrained weights (large)
-emonet/pretrained/*.pth
+# EmoNet pretrained weights are included (each ~53MB, under GitHub limit)
