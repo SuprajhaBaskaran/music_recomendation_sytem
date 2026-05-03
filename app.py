@@ -16,6 +16,7 @@ from utils import (
     precision_at_k,
     ndcg_at_k,
     diversity_score,
+    DISTANCE_THRESHOLD,
 )
 
 from emotion_model import EmoNetValenceArousal
@@ -34,7 +35,7 @@ from database import (
 # ──────────────────────────────────────────────────────────────
 # CONFIG
 # ──────────────────────────────────────────────────────────────
-DISTANCE_THRESHOLD = 0.25
+# DISTANCE_THRESHOLD = imported from utils.py  (currently 0.50)
 
 st.set_page_config(
     page_title="EmoTune · AI Music Recommender",
@@ -852,10 +853,19 @@ elif page_key == "Recommendations":
 
     mood_dist    = euclidean_distance(current_v, current_a, target_v, target_a)
     initial_dist = st.session_state.get("initial_dist") or max(mood_dist, 1e-6)
-    progress     = float(np.clip(1.0 - (mood_dist / initial_dist), 0.0, 1.0))
+    # ── Blended progress: 70% rating signal + 30% distance signal ──
+    # Pure distance-to-target crashes to 0% when webcam captures neutral face
+    # (user is clicking buttons, not expressing emotion from music)
+    distance_progress = float(np.clip(1.0 - (mood_dist / initial_dist), 0.0, 1.0))
+    if st.session_state.recent_ratings:
+        rating_avg = float(np.mean(st.session_state.recent_ratings[-5:]))
+        rating_progress = float(np.clip((rating_avg - 1.0) / 4.0, 0.0, 1.0))
+    else:
+        rating_progress = 0.0
+    progress = float(np.clip(0.30 * distance_progress + 0.70 * rating_progress, 0.0, 1.0))
 
-    # ── Stopping condition ───────────────────────────────────
-    if mood_dist < DISTANCE_THRESHOLD and st.session_state.round_num > 0:
+    # ── Stopping condition (minimum 3 rounds before success) ──
+    if mood_dist < DISTANCE_THRESHOLD and st.session_state.round_num >= 3:
         st.markdown(f"""
         <div class="success-banner">
             <div style="font-size:2.8rem;margin-bottom:10px;">🎉</div>
@@ -1019,80 +1029,83 @@ elif page_key == "Recommendations":
             </div>
             """, unsafe_allow_html=True)
 
-            # ── Audio preview (Deezer 30-sec MP3) ─────────────
+            # ── Custom audio player with JS progress bar ───────
             preview_url = get_preview_url(row['track_name'], row['artist_name'])
+            status_key  = f"status_val_{idx}_{st.session_state.round_num}"
+            if status_key not in st.session_state:
+                st.session_state[status_key] = "Played fully"  # default = played unless skipped
+
             if preview_url:
-                st.audio(preview_url, format="audio/mp3")
+                import streamlit.components.v1 as components
+                audio_html = f"""
+                <audio id="aud{i}" src="{preview_url}" controls
+                  style="width:100%;margin:6px 0 2px;"
+                  ontimeupdate="tp({i},this)"
+                  onended="document.getElementById('pb{i}').style.background='#27ae60';">
+                </audio>
+                <div style="height:4px;background:rgba(108,99,255,0.2);
+                            border-radius:3px;margin-bottom:10px;">
+                  <div id="pb{i}" style="height:4px;background:#6c63ff;
+                       border-radius:3px;width:0%;transition:width 0.4s;"></div>
+                </div>
+                <script>
+                  function tp(n,a){{
+                    if(!a.duration)return;
+                    var p=(a.currentTime/a.duration)*100;
+                    document.getElementById('pb'+n).style.width=p+'%';
+                  }}
+                </script>
+                """
+                components.html(audio_html, height=85)
             else:
                 st.markdown(
-                    "<div style='color:#555577;font-size:0.75rem;padding:4px 0;'"
-                    ">🔇 Preview not available for this track</div>",
+                    "<div style='color:#555577;font-size:0.75rem;padding:4px 0;'>"
+                    "🔇 Preview not available</div>",
                     unsafe_allow_html=True,
                 )
 
-            # ── Listening status buttons ───────────────────────
-            # Status stored in session_state so it survives reruns
-            status_key = f"status_val_{idx}_{st.session_state.round_num}"
-            if status_key not in st.session_state:
-                # Default: not played yet
-                st.session_state[status_key] = "Played fully"
-
+            # ── Only SKIP button — rest is automatic ───────────
             current_status = st.session_state[status_key]
-            status_colors  = {
-                "Played fully":    "#27ae60",
-                "Played partially": "#f39c12",
-                "Skipped early":   "#e74c3c",
-            }
-            status_icons = {
-                "Played fully":    "✅",
-                "Played partially": "⏸",
-                "Skipped early":   "⏭",
-            }
-            sc = status_colors[current_status]
-            si = status_icons[current_status]
-            st.markdown(
-                f"<div style='font-size:0.75rem;color:{sc};margin-bottom:4px;'>"
-                f"Status: {si} <b>{current_status}</b></div>",
-                unsafe_allow_html=True,
-            )
+            if current_status == "Skipped early":
+                st.markdown(
+                    "<div style='color:#e74c3c;font-size:0.78rem;margin-bottom:6px;'>"
+                    "⏭ <b>Skipped</b> — penalised in reward</div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.markdown(
+                    "<div style='color:#27ae60;font-size:0.78rem;margin-bottom:6px;'>"
+                    "🎵 <b>Played</b> — click Skip below only if you skipped it</div>",
+                    unsafe_allow_html=True,
+                )
 
-            pb1, pb2, pb3 = st.columns(3)
-            with pb1:
-                if st.button(
-                    "✅ Played Fully",
-                    key=f"btn_full_{idx}_{st.session_state.round_num}",
-                    use_container_width=True,
-                ):
-                    st.session_state[status_key] = "Played fully"
-                    st.rerun()
-            with pb2:
-                if st.button(
-                    "⏸ Partial",
-                    key=f"btn_partial_{idx}_{st.session_state.round_num}",
-                    use_container_width=True,
-                ):
-                    st.session_state[status_key] = "Played partially"
-                    st.rerun()
-            with pb3:
-                if st.button(
-                    "⏭ Skip",
-                    key=f"btn_skip_{idx}_{st.session_state.round_num}",
-                    use_container_width=True,
-                ):
-                    st.session_state[status_key] = "Skipped early"
-                    st.rerun()
+            if st.button(
+                "⏭  Skip this song",
+                key=f"btn_skip_{idx}_{st.session_state.round_num}",
+            ):
+                st.session_state[status_key] = "Skipped early"
+                st.rerun()
 
-            # ── Rating slider ─────────────────────────────────
-            rating = st.slider(
-                f"⭐ Rate this song (1–5)",
-                min_value=1, max_value=5, value=3,
-                key=f"rating_{idx}_{st.session_state.round_num}",
-            )
-            st.markdown("<div style='margin-bottom:8px;'></div>", unsafe_allow_html=True)
-
-            # Collect final status + rating
+            # ── Auto-rating based on status ─────────────────────
             status = st.session_state[status_key]
+            if status == "Skipped early":
+                rating = 1          # auto-penalise, no slider
+                st.markdown(
+                    "<div style='color:#e74c3c;font-size:0.78rem;margin:2px 0 10px;'>"
+                    "⭐ Auto-rated 1/5 (skipped)</div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                rating = st.slider(
+                    "⭐ Rate this song (1–5)",
+                    min_value=1, max_value=5, value=4,   # default 4 (liked it)
+                    key=f"rating_{idx}_{st.session_state.round_num}",
+                )
+
+            st.markdown("<div style='margin-bottom:12px;'></div>",
+                        unsafe_allow_html=True)
             user_inputs.append((idx, status, rating))
+
 
         st.markdown("<hr class='section-div'>", unsafe_allow_html=True)
 
@@ -1588,6 +1601,183 @@ elif page_key == "RL Evaluation":
         plt.tight_layout()
         st.pyplot(fig8)
 
+    # ── METRIC 9 — State Visitation Heatmap ──────────────────
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown(
+        "<div style='color:#e8e8ff;font-weight:700;margin-bottom:6px;font-size:1.05rem;'>" \
+        "⑨ State Visitation Heatmap — VA Space Coverage</div>"
+        "<div style='color:#8888aa;font-size:0.78rem;margin-bottom:12px;'>" \
+        "Which emotional states the agent visits frequently (🔴 hot) vs never visits (🔵 dark dead zones). "
+        "Good coverage = agent explores the full Valence-Arousal space, not stuck in loops.</div>",
+        unsafe_allow_html=True,
+    )
+
+    # Collect all emotion VA points from DB (emotion_checks + initial states from sessions)
+    emotions_df = load_emotion_checks()
+    va_points = []
+    if not emotions_df.empty and "valence" in emotions_df.columns and "arousal" in emotions_df.columns:
+        va_points = list(zip(
+            emotions_df["valence"].dropna().tolist(),
+            emotions_df["arousal"].dropna().tolist()
+        ))
+
+    # Also pull from recommendations new_distance chain (state_json)
+    for _, row in hist.iterrows():
+        try:
+            s = json.loads(row["state_json"])
+            # state[0]=current_v, state[1]=current_a (in [-1,1] VA space)
+            va_points.append((float(s[0]), float(s[1])))
+        except Exception:
+            pass
+
+    if len(va_points) < 2:
+        st.info("Not enough data for heatmap yet — complete a few more recommendation rounds.")
+    else:
+        pts = np.array(va_points)
+        # Clamp to [-1, 1]
+        pts = np.clip(pts, -1.0, 1.0)
+
+        hmap_col, stats_col = st.columns([3, 1], gap="large")
+
+        with hmap_col:
+            heatmap, xedges, yedges = np.histogram2d(
+                pts[:, 0], pts[:, 1],
+                bins=10,
+                range=[[-1.0, 1.0], [-1.0, 1.0]]
+            )
+
+            fig9, ax9 = plt.subplots(figsize=(6.5, 6))
+            fig9.patch.set_facecolor("#0d0d1a")
+            ax9.set_facecolor("#0d0d1a")
+
+            im9 = ax9.imshow(
+                heatmap.T,
+                origin="lower",
+                extent=[-1, 1, -1, 1],
+                cmap="YlOrRd",
+                aspect="auto",
+                vmin=0,
+            )
+            cbar = plt.colorbar(im9, ax=ax9)
+            cbar.set_label("Visit Frequency", color="#8888aa", fontsize=9)
+            cbar.ax.yaxis.set_tick_params(color="#8888aa")
+            plt.setp(cbar.ax.yaxis.get_ticklabels(), color="#8888aa", fontsize=8)
+
+            # Shade never-visited cells in dark blue
+            X9 = np.linspace(-1, 1, 10)
+            Y9 = np.linspace(-1, 1, 10)
+            never9 = (heatmap.T == 0).astype(float)
+            ax9.contourf(
+                X9, Y9, never9,
+                levels=[0.5, 1.5],
+                colors=["#0a0a30"],
+                alpha=0.75,
+            )
+
+            # 3×3 zone grid lines
+            for v_line in [-1/3, 1/3]:
+                ax9.axvline(x=v_line, color="#2a2a44", linewidth=0.9, linestyle="--")
+            for a_line in [-1/3, 1/3]:
+                ax9.axhline(y=a_line, color="#2a2a44", linewidth=0.9, linestyle="--")
+            ax9.axvline(x=0, color="#33334a", linewidth=0.4)
+            ax9.axhline(y=0, color="#33334a", linewidth=0.4)
+
+            # Zone labels
+            zone_labels = [
+                (-0.67,  0.67, "TENSE"),   (0.0,  0.67, "ALERT"),   (0.67,  0.67, "EXCITED"),
+                (-0.67,  0.0,  "SAD"),     (0.0,  0.0,  "NEUTRAL"), (0.67,  0.0,  "HAPPY"),
+                (-0.67, -0.67, "DEPRESSED"),(0.0, -0.67, "CALM"),   (0.67, -0.67, "CONTENT"),
+            ]
+            for vx, ay, lbl in zone_labels:
+                ax9.text(vx, ay, lbl, ha="center", va="center",
+                         fontsize=6.5, color="#aaaacc", fontweight="600")
+
+            # Mark target emotion
+            tv9 = st.session_state.get("target_v", 0.6)
+            ta9 = st.session_state.get("target_a", 0.2)
+            ax9.plot(tv9, ta9, "g*", markersize=18, label="Target", zorder=10)
+
+            # Mark trajectory arrow from first → last point
+            if len(pts) >= 2:
+                ax9.annotate("",
+                    xy=(pts[-1, 0], pts[-1, 1]),
+                    xytext=(pts[0, 0], pts[0, 1]),
+                    arrowprops=dict(arrowstyle="->", color="#6c63ff", lw=1.8),
+                    zorder=9,
+                )
+
+            ax9.set_xlim(-1.05, 1.05)
+            ax9.set_ylim(-1.05, 1.05)
+            ax9.set_xlabel("← Negative Valence  |  Positive Valence →",
+                           color="#8888aa", fontsize=9)
+            ax9.set_ylabel("← Low Arousal  |  High Arousal →",
+                           color="#8888aa", fontsize=9)
+            ax9.set_title(
+                "State Visitation Heatmap\n"
+                "🔴 Red = Over-visited (stuck)   |   🔵 Dark = Dead zone (never visited)",
+                color="#e8e8ff", fontsize=9.5,
+            )
+            ax9.tick_params(colors="#8888aa")
+            for sp in ax9.spines.values():
+                sp.set_color("#222240")
+            ax9.legend(facecolor="#1a1a2e", labelcolor="#a0a0c8", fontsize=8)
+
+            plt.tight_layout(pad=0.4)
+            st.pyplot(fig9)
+
+        with stats_col:
+            total_cells   = 10 * 10
+            visited_cells = int((heatmap > 0).sum())
+            over_visited  = int((heatmap > heatmap[heatmap > 0].mean() * 2).sum()) if visited_cells > 0 else 0
+            dead_zones    = total_cells - visited_cells
+            coverage_pct  = visited_cells / total_cells * 100
+
+            st.markdown("<br>", unsafe_allow_html=True)
+            for label, val, help_txt, color in [
+                ("Coverage",       f"{coverage_pct:.1f}%",
+                 "% of VA grid cells visited at least once", "#6c63ff"),
+                ("Cells Visited",  f"{visited_cells} / {total_cells}",
+                 "Out of a 10×10 grid", "#27ae60"),
+                ("Over-visited",   str(over_visited),
+                 "Cells visited >2× avg frequency (stuck zones)", "#e74c3c"),
+                ("Dead Zones",     str(dead_zones),
+                 "Cells never visited — unexplored VA regions", "#f39c12"),
+                ("Total States",   str(len(va_points)),
+                 "Total emotion snapshots recorded", "#8888aa"),
+            ]:
+                st.markdown(f"""
+                <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);
+                            border-radius:12px;padding:12px 14px;margin-bottom:10px;text-align:center;">
+                    <div style="font-size:1.25rem;font-weight:800;color:{color};">{val}</div>
+                    <div style="font-size:0.68rem;color:#8888aa;text-transform:uppercase;
+                                letter-spacing:0.08em;margin-top:3px;">{label}</div>
+                    <div style="font-size:0.65rem;color:#555577;margin-top:3px;">{help_txt}</div>
+                </div>
+                """, unsafe_allow_html=True)
+
+            # Interpretation badge
+            if coverage_pct >= 60:
+                badge_color = "#27ae60"
+                badge_text  = "✅ Good Coverage"
+                badge_msg   = "Agent explores VA space well"
+            elif coverage_pct >= 30:
+                badge_color = "#f39c12"
+                badge_text  = "⚠️ Partial Coverage"
+                badge_msg   = "Some regions never visited"
+            else:
+                badge_color = "#e74c3c"
+                badge_text  = "❌ Poor Coverage"
+                badge_msg   = "Agent stuck — needs more exploration noise"
+
+            st.markdown(f"""
+            <div style="background:rgba({','.join(str(int(badge_color.lstrip('#')[i:i+2], 16)) for i in (0,2,4))},0.15);
+                        border:1px solid {badge_color};border-radius:12px;
+                        padding:12px 14px;text-align:center;margin-top:6px;">
+                <div style="color:{badge_color};font-weight:700;font-size:0.85rem;">{badge_text}</div>
+                <div style="color:#8888aa;font-size:0.72rem;margin-top:4px;">{badge_msg}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
     # ── Interpretation summary ────────────────────────────────
     st.markdown("<br>", unsafe_allow_html=True)
     st.markdown("""
@@ -1607,6 +1797,7 @@ elif page_key == "RL Evaluation":
             <div>⑥ <b style="color:#e8e8ff;">Policy Entropy</b> — SAC keeps this > 0 to balance exploration/exploitation.</div>
             <div>⑦ <b style="color:#e8e8ff;">Dist Reduction Rate</b> — Positive bars = agent moving emotion toward target.</div>
             <div>⑧ <b style="color:#e8e8ff;">SAC vs Cold-Start</b> — SAC distribution should shift right (higher rewards).</div>
+            <div style="grid-column:1/-1;">⑨ <b style="color:#e8e8ff;">State Visitation Heatmap</b> — Red zones = agent stuck revisiting same states. Dark zones = unexplored VA regions. Goal: broad warm coverage across the full grid with no large dead zones.</div>
         </div>
     </div>
     """, unsafe_allow_html=True)

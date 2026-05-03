@@ -1,0 +1,36 @@
+{
+  "user_id": 4,
+  "genres": [
+    "chill",
+    "acoustic",
+    "disco",
+    "edm",
+    "breakbeat"
+  ],
+  "artists": [
+    "Michael Jackson",
+    "Brodha V",
+    "One Direction"
+  ],
+  "language": "Hindi",
+  "audio_pref": [
+    0.46938,
+    0.67953,
+    0.60505,
+    0.49901,
+    0.20281
+  ],
+  "valence_sensitivity": 0.54997,
+  "arousal_sensitivity": 0.35481,
+  "n_played": 3,
+  "n_skipped": 2,
+  "n_liked": 1,
+  "ratings": [
+    4,
+    3,
+    1
+  ],
+  "new_songs_offered": 3,
+  "new_songs_accepted": 0,
+  "onboarding_complete": true
+}
