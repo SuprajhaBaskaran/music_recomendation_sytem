@@ -15,19 +15,25 @@ interface TrackState {
   rating: number;
 }
 
-// ── iTunes 30-sec preview lookup ─────────────────────────────────
+// ── iTunes 30-sec preview lookup (multi-strategy) ───────────────
 async function fetchPreview(track: string, artist: string): Promise<string | null> {
-  try {
-    const q   = encodeURIComponent(`${track} ${artist}`);
-    const res = await fetch(
-      `https://itunes.apple.com/search?term=${q}&entity=song&limit=3&media=music`
-    );
-    const data = await res.json();
-    const hit  = data.results?.find((r: { previewUrl?: string }) => r.previewUrl);
-    return hit?.previewUrl ?? null;
-  } catch {
-    return null;
+  // Try progressively looser queries until we get a hit
+  const queries = [
+    `${track} ${artist}`,          // exact: title + artist
+    track,                          // title only
+    `${artist} ${track.split("(")[0].trim()}`, // artist + clean title (strip remix/feat)
+  ];
+  for (const q of queries) {
+    try {
+      const res  = await fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=5&media=music`
+      );
+      const data = await res.json();
+      const hit  = data.results?.find((r: { previewUrl?: string }) => r.previewUrl);
+      if (hit?.previewUrl) return hit.previewUrl;
+    } catch { /* ignore network errors, try next query */ }
   }
+  return null;
 }
 
 // ── Listen duration → status ─────────────────────────────────────
@@ -384,12 +390,18 @@ export default function RecommendationsPage({ user, onDone }: Props) {
       });
       setTracks(init);
 
-      // Fetch previews concurrently
+      // Fetch previews concurrently; auto-mark no-preview songs so user isn't blocked
       list.forEach(async song => {
         const url = await fetchPreview(song.track_name, song.artist_name);
         setTracks(prev => ({
           ...prev,
-          [song.track_name]: { ...prev[song.track_name], previewUrl: url, loadingPreview: false },
+          [song.track_name]: {
+            ...prev[song.track_name],
+            previewUrl:     url,
+            loadingPreview: false,
+            // If no preview found → auto-mark as started+skipped so user can still rate & submit
+            ...(url === null ? { started: true, status: "Skipped early" as const } : {}),
+          },
         }));
       });
     } finally {
@@ -599,8 +611,11 @@ export default function RecommendationsPage({ user, onDone }: Props) {
                     onEnded={(s, d) => handleProgress(song.track_name, s, d)}
                   />
                 ) : (
-                  <div className="mt-3 rounded-xl border border-bg-border bg-bg-surface px-4 py-3 text-xs text-muted-dim">
-                    🎵 No preview found for this track — mark it manually below.
+                  <div className="mt-3 rounded-xl border border-accent-amber/30 bg-accent-amber/5 px-4 py-3">
+                    <p className="text-xs text-accent-amber font-600 mb-1">🎵 No audio preview available</p>
+                    <p className="text-[0.65rem] text-muted-dim">
+                      This song has been auto-marked as skipped. Please give it a rating below to continue.
+                    </p>
                   </div>
                 )}
 

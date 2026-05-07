@@ -1,0 +1,33 @@
+{
+  "user_id": 22,
+  "genres": [
+    "acoustic",
+    "classical"
+  ],
+  "artists": [
+    "Adele",
+    "Bruno Mars",
+    "Anirudh Ravichander"
+  ],
+  "language": "English",
+  "audio_pref": [
+    0.32247,
+    0.36699,
+    0.43465,
+    0.45598,
+    0.6266
+  ],
+  "valence_sensitivity": 0.37771,
+  "arousal_sensitivity": 0.23891,
+  "n_played": 3,
+  "n_skipped": 0,
+  "n_liked": 1,
+  "ratings": [
+    3,
+    4,
+    1
+  ],
+  "new_songs_offered": 3,
+  "new_songs_accepted": 0,
+  "onboarding_complete": true
+}

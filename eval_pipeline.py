@@ -2,7 +2,7 @@
 eval_pipeline.py -- Multi-Agent RL Comparison Pipeline
 ========================================================
 Trains and evaluates: DQN | DDPG | PPO | SAC
-Baselines:            Random | Cold-Start
+
 
 Run:
     python eval_pipeline.py --train-episodes 60 --eval-episodes 30 --verbose
@@ -305,9 +305,9 @@ def main():
     print("=" * 65)
     print("  EmoTune Multi-Agent RL Comparison Pipeline")
     print("=" * 65)
-    print(f"  Agents : DQN | PPO | SAC")
-    print(f"  Baselines: Random | Cold-Start")
-    print(f"  Success: dist<{EVAL_THRESHOLD}, steps>={MIN_STEPS}, improvement>50%")
+    print(f"  Agents    : DQN | PPO | SAC")
+    print(f"  Baseline  : Random")
+    print(f"  Success   : dist<{EVAL_THRESHOLD}, steps>={MIN_STEPS}, improvement>50%")
 
     df          = load_dataset("spotify_data.csv")
     recommender = MusicRecommender(df)
@@ -330,11 +330,9 @@ def main():
                     args.verbose, label)
         train_summaries[label] = agent.get_training_summary()
 
-    # ── PHASE 2: BASELINES ──────────────────────────────────────
-    # Use a dummy frozen SAC for cold/random (agent not used for actions)
-    dummy = sac   # just needs select_action callable; mode overrides it
+    # ── PHASE 2: RANDOM BASELINE ────────────────────────────────
+    dummy        = sac   # mode overrides action selection
     rand_results = run_baseline("random", recommender, args.eval_episodes, dummy, args.verbose)
-    cold_results = run_baseline("cold",   recommender, args.eval_episodes, dummy, args.verbose)
 
     # ── PHASE 3: EVAL ALL FROZEN ─────────────────────────────────
     eval_results  = {}   # raw episode lists
@@ -349,20 +347,18 @@ def main():
     print("  FINAL COMPARISON REPORT")
     print("=" * 85)
     print(f"  Min steps: {MIN_STEPS}  |  Min start dist: {MIN_START_DIST}  |  "
-          f"Threshold: {DISTANCE_THRESHOLD}")
+          f"Threshold: {EVAL_THRESHOLD}")
 
     metrics = ["success_rate", "avg_reward", "avg_dist_red",
                "avg_rounds", "precision_at_5", "ndcg_at_5", "diversity"]
 
     rand_sum = summarise(rand_results)
-    cold_sum = summarise(cold_results)
 
     all_sums = {
         "Random":  rand_sum,
-        "Cold":    cold_sum,
-        "DQN":     eval_summaries.get("DQN",  {}),
-        "PPO":     eval_summaries.get("PPO",  {}),
-        "SAC":     eval_summaries.get("SAC",  {}),
+        "DQN":     eval_summaries.get("DQN", {}),
+        "PPO":     eval_summaries.get("PPO", {}),
+        "SAC":     eval_summaries.get("SAC", {}),
     }
 
     header = f"  {'Metric':<22}" + "".join(f"{k:>11}" for k in all_sums)
@@ -393,7 +389,6 @@ def main():
         },
         "training_summaries":  train_summaries,
         "random_summary":      rand_sum,
-        "cold_summary":        cold_sum,
         "eval_summaries":      eval_summaries,
         "comparison":          all_sums,
         "agent_hyperparams":   {l: a.get_hyperparams() for a, l, _ in AGENTS},
