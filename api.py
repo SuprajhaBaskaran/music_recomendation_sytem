@@ -514,6 +514,9 @@ def dashboard(user_id: int):
     n            = len(hist)
     episodes     = list(range(1, n + 1))
 
+    # Load user profile only as fallback for fields not in DB
+    prof = load_or_create_profile(user_id)
+
     cumulative_reward = np.cumsum(rewards).tolist()
     win               = min(5, n)
     moving_avg        = np.convolve(rewards, np.ones(win) / win, mode="valid").tolist()
@@ -577,6 +580,15 @@ def dashboard(user_id: int):
             "va_points":     va_points,
         }
 
+    # Convergence episode: first ep where 10-ep rolling success rate >= 70%
+    converge_ep = None
+    if n >= 10:
+        rolling_succ = np.convolve(success_flags, np.ones(10)/10, mode="valid")
+        for i, rs in enumerate(rolling_succ):
+            if rs >= 0.70:
+                converge_ep = episodes[i + 9]
+                break
+
     return {
         "has_data":          True,
         "n":                 n,
@@ -602,6 +614,13 @@ def dashboard(user_id: int):
         "emotion_history":   emotions[["valence", "arousal", "expression", "created_at"]].to_dict("records") if not emotions.empty else [],
         "heatmap":           heatmap_data,
         "sac_params":        agent.get_hyperparams(),
+        # ── Music-specific fields ──────────────────────────────────
+        # Computed from DB (hist) — always accurate, never stale
+        "n_played":          n,   # total song rows in DB = total played
+        "n_skipped":         int((hist["status"].str.lower().str.contains("skip")).sum()) if "status" in hist.columns else prof.n_skipped,
+        "n_liked":           int((hist["rating"] >= 4).sum()),
+        "unique_artists":    int(hist["artist_name"].nunique()) if "artist_name" in hist.columns else 0,
+        "converge_ep":       converge_ep,
     }
 
 

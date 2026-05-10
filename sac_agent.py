@@ -151,11 +151,11 @@ class SACAgent:
 
     def __init__(
         self,
-        gamma:      float = 0.99,
+        gamma:      float = 0.95,
         tau:        float = 0.005,
         alpha:      float = 0.2,
-        lr:         float = 3e-4,
-        batch_size: int   = 4,
+        lr:         float = 1e-3,   # tuned: 1e-3 > 3e-4 (reward 24.5 vs 18.5)
+        batch_size: int   = 8,      # tuned: bs=8 > bs=4 (more stable gradients)
     ):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -180,6 +180,7 @@ class SACAgent:
 
         self.gamma      = gamma
         self.tau        = tau
+        self.lr         = lr
         self.batch_size = batch_size
         self.name       = "SAC"   # identifies agent in pipeline
 
@@ -556,8 +557,8 @@ class SACAgent:
     def get_hyperparams(self) -> dict:
         return {
             "batch_size": self.batch_size,
-            "actor_lr":   3e-4,
-            "critic_lr":  3e-4,
+            "actor_lr":   self.lr,
+            "critic_lr":  self.lr,
             "alpha":      round(self.alpha, 4),
             "gamma":      self.gamma,
             "tau":        self.tau,
@@ -567,6 +568,7 @@ class SACAgent:
             "is_frozen":  self.is_frozen,
             "freeze_step":self.freeze_step,
         }
+
 
     def get_training_summary(self) -> dict:
         """Summary of training log for display in UI."""

@@ -11,7 +11,7 @@ interface Props {
 const NAV = [
   { id: "emotion",         icon: Camera,       label: "Capture Emotion" },
   { id: "recommendations", icon: Music,         label: "Recommendations" },
-  { id: "dashboard",       icon: BarChart2,     label: "Dashboard" },
+  { id: "dashboard",       icon: BarChart2,     label: "User Dashboard" },
   { id: "evaluation",      icon: FlaskConical,  label: "RL Evaluation" },
 ] as const;
 

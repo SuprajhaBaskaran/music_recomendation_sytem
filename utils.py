@@ -34,7 +34,8 @@ REQUIRED_COLUMNS = [
 
 
 def load_dataset(path: str = "spotify_data.csv") -> pd.DataFrame:
-    df = pd.read_csv(path, nrows=50_000)
+    print("[EmoTune] Loading full dataset — this may take 10-20s...")
+    df = pd.read_csv(path)          # NO nrows limit — load all 1.1M songs
     df.columns = df.columns.str.lower().str.strip()
 
     missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
@@ -61,6 +62,7 @@ def load_dataset(path: str = "spotify_data.csv") -> pd.DataFrame:
     df["song_valence_va"] = (df["valence"] * 2.0) - 1.0
     df["song_arousal_va"] = (df["energy"]  * 2.0) - 1.0
 
+    print(f"[EmoTune] Dataset loaded: {len(df):,} songs across {df['genre'].nunique()} genres")
     return df
 
 

@@ -1,0 +1,42 @@
+{
+  "user_id": 34,
+  "genres": [
+    "dance",
+    "dancehall",
+    "black-metal",
+    "country",
+    "folk"
+  ],
+  "artists": [
+    "Bruno Mars",
+    "Adele",
+    "Michael Jackson"
+  ],
+  "language": "English",
+  "audio_pref": [
+    0.46845,
+    0.69394,
+    0.53827,
+    0.48939,
+    0.21345
+  ],
+  "valence_sensitivity": 0.35767,
+  "arousal_sensitivity": 0.1774,
+  "n_played": 9,
+  "n_skipped": 3,
+  "n_liked": 3,
+  "ratings": [
+    1,
+    5,
+    3,
+    5,
+    5,
+    1,
+    1,
+    2,
+    3
+  ],
+  "new_songs_offered": 9,
+  "new_songs_accepted": 0,
+  "onboarding_complete": true
+}

@@ -1778,26 +1778,4 @@ elif page_key == "RL Evaluation":
             </div>
             """, unsafe_allow_html=True)
 
-    # ── Interpretation summary ────────────────────────────────
-    st.markdown("<br>", unsafe_allow_html=True)
-    st.markdown("""
-    <div style="background:rgba(108,99,255,0.07);border:1px solid rgba(108,99,255,0.25);
-                border-radius:14px;padding:20px 24px;">
-        <div style="font-size:0.72rem;letter-spacing:0.12em;font-weight:700;
-                    color:#6c63ff;text-transform:uppercase;margin-bottom:12px;">
-            Metric Interpretation Guide
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;
-                    font-size:0.80rem;color:#a0a0c8;">
-            <div>① <b style="color:#e8e8ff;">Cumulative Reward</b> — Should rise monotonically. Plateau = convergence.</div>
-            <div>② <b style="color:#e8e8ff;">Moving Avg Reward</b> — Smoothed trend. Stable positive = learning succeeded.</div>
-            <div>③ <b style="color:#e8e8ff;">Sample Efficiency</b> — Higher avg reward/sample = agent learns faster.</div>
-            <div>④ <b style="color:#e8e8ff;">Success Rate</b> — % reaching target emotion. Should grow over episodes.</div>
-            <div>⑤ <b style="color:#e8e8ff;">Q-value Evolution</b> — Rising Q = critic improving its value predictions.</div>
-            <div>⑥ <b style="color:#e8e8ff;">Policy Entropy</b> — SAC keeps this > 0 to balance exploration/exploitation.</div>
-            <div>⑦ <b style="color:#e8e8ff;">Dist Reduction Rate</b> — Positive bars = agent moving emotion toward target.</div>
-            <div>⑧ <b style="color:#e8e8ff;">SAC vs Cold-Start</b> — SAC distribution should shift right (higher rewards).</div>
-            <div style="grid-column:1/-1;">⑨ <b style="color:#e8e8ff;">State Visitation Heatmap</b> — Red zones = agent stuck revisiting same states. Dark zones = unexplored VA regions. Goal: broad warm coverage across the full grid with no large dead zones.</div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    
